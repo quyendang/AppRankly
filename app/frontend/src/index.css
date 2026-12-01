@@ -617,3 +617,16 @@ html[data-vt="tab-back"]::view-transition-new(tabpanel) { animation: vt-in-l 0.3
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-delay: 0ms !important; transition-duration: 0.001ms !important; }
   .skel { animation: none; }
 }
+
+.rank-market-settings { display: grid; gap: 10px; padding-block: 12px; border-bottom: 1px solid var(--line); }
+.rank-market-settings > button { justify-self: start; }
+.rank-market-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 4px 12px; margin: 0; padding: 8px; max-height: 230px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-field); }
+.rank-market-options label { display: flex; align-items: center; gap: 8px; min-height: 34px; }
+.rank-table { border-collapse: separate; border-spacing: 0; }
+.rank-table th:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); border-right: 1px solid var(--line); min-width: 10rem; max-width: 12rem; }
+.rank-table tbody th { white-space: normal; overflow-wrap: anywhere; color: var(--ink); font-size: inherit; }
+.rank-keyword { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.rank-cell { min-width: 7.5rem; font-variant-numeric: tabular-nums; }
+.rank-cell small { display: block; color: var(--muted); }
+.rank-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); }
+.rank-progress progress { accent-color: var(--accent); }

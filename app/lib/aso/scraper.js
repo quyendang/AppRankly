@@ -2,6 +2,7 @@ const axios = require("axios");
 const gplayModule = require("google-play-scraper");
 const gplay = gplayModule.default || gplayModule;
 const resolver = require("../resolver");
+const { createLimiter } = require("../utils/concurrency");
 const { withTimeout } = require("../utils/timeout");
 
 const mainScraper = require("../scraper");
@@ -189,8 +190,18 @@ async function getPlayReviews(appId, num = 100, country = "us") {
 /**
  * Detailed iTunes Search & Lookup API wrappers
  */
+const appleSearchStart = createLimiter(1);
+let nextAppleSearch = 0;
+
 async function getAppleSearch(term, country = "us", limit = 30, options = {}) {
   try {
+    if (options.paced) {
+      await appleSearchStart(async () => {
+        const remaining = nextAppleSearch - performance.now();
+        if (remaining > 0) await sleep(Math.ceil(remaining));
+        nextAppleSearch = performance.now() + 3200;
+      });
+    }
     const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=software&country=${country}&limit=${limit}`;
     const resp = await axios.get(url, { timeout: 8000 });
     return (resp.data?.results || []).map(formatAppleRawData);

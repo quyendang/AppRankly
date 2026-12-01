@@ -10,6 +10,7 @@ const crypto = require("node:crypto");
 const axios = require("axios");
 axios.defaults.timeout = 15000;
 axios.defaults.maxRedirects = 0;
+const { rankMarkets } = require("./lib/aso/markets");
 const auth = require("./lib/auth");
 const ownerOperations = require("./lib/ownerOperations");
 const config = require("./lib/config");
@@ -127,12 +128,12 @@ function createApp() {
   );
   app.post("/api/auth/logout", auth.logout);
   app.get("/api/auth/me", (req, res) => res.json({ owner: true }));
-  app.get("/api/settings", (req, res) => res.json(config.getSettings()));
+  app.get("/api/settings", (req, res) => res.json({ ...config.getSettings(), rankMarkets }));
   app.get("/api/exchange-rates", run(async (req, res) => res.json(await require("./lib/exchangeRates").getExchangeRates())));
   app.put(
     "/api/settings",
     run(async (req, res) => {
-      res.json(config.saveSettings(req.body));
+      res.json({ ...config.saveSettings(req.body), rankMarkets });
       if (require.main === module) scheduler.startPeriodicScheduler(helpers);
     }),
   );
@@ -369,9 +370,9 @@ function createApp() {
         ? 413
         : error instanceof SyntaxError
           ? 400
-          : code === "AI_NOT_CONFIGURED"
+          : ["AI_NOT_CONFIGURED", "RANK_CHECK_BUSY"].includes(code)
             ? 503
-            : code === "APP_NOT_FOUND"
+            : ["APP_NOT_FOUND", "RANK_CHECK_NOT_FOUND"].includes(code)
               ? 404
               : reviewConflict
                 ? 409
@@ -382,7 +383,7 @@ function createApp() {
       error:
         status === 413
           ? "REQUEST_TOO_LARGE"
-          : reviewConflict || ["AI_NOT_CONFIGURED", "AI_INVALID_RESPONSE", "AI_EMPTY_RESPONSE", "AI_OUTPUT_TRUNCATED", "RANK_SOURCE_FAILED", "REVIEW_REPLY_FAILED", "REVIEWS_PERMISSION_REQUIRED"].includes(code)
+          : reviewConflict || ["AI_NOT_CONFIGURED", "AI_INVALID_RESPONSE", "AI_EMPTY_RESPONSE", "AI_OUTPUT_TRUNCATED", "RANK_SOURCE_FAILED", "RANK_CHECK_BUSY", "RANK_CHECK_NOT_FOUND", "REVIEW_REPLY_FAILED", "REVIEWS_PERMISSION_REQUIRED"].includes(code)
             ? code
             : invalid
               ? code

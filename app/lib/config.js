@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { validRankCountries } = require("./aso/markets");
 const { DATA_DIR } = require("./runtime");
 const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
 const defaults = {
@@ -15,6 +16,7 @@ const defaults = {
   digestHour: 8,
   digestLocale: "vi",
   anomalyThreshold: 30,
+  rankCountries: ["us"],
   ignoredPackages: [],
   googlePackages: [],
   appMetadata: {},
@@ -57,7 +59,8 @@ function saveSettings(input) {
     typeof next.notificationsEnabled !== "boolean" ||
     typeof next.timezone !== "string" ||
     !["off", "daily", "weekly"].includes(next.digest) ||
-    !["vi", "en"].includes(next.digestLocale)
+    !["vi", "en"].includes(next.digestLocale) ||
+    !validRankCountries(next.rankCountries)
   )
     throw new Error("INVALID_SETTINGS");
   new Intl.DateTimeFormat("en", { timeZone: next.timezone }).format();

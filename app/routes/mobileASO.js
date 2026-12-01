@@ -3,6 +3,7 @@ const { db } = require("../lib/db");
 const mobileCatalog = require("../lib/mobileCatalog");
 const keywords = require("../lib/aso/keywords");
 const catalog = require("../lib/aso/catalog");
+const rankChecks = require("../lib/aso/rankChecks");
 const ranks = require("../lib/aso/rankTracker");
 const campaigns = require("../lib/aso/campaignLinks");
 
@@ -64,6 +65,16 @@ module.exports = function registerASO(router, authenticate, run) {
   const route = (method, suffix, fn) => router[method]("/apps/:appId" + suffix, authenticate, run(async (req, res) =>
     fn(req, res, await mobileCatalog.ownedApp(req.params.appId))
   ));
+
+  route("get", "/keyword-rankings", async (req, res, app) => {
+    res.json(rankChecks.overview(app));
+  });
+  route("post", "/keyword-rankings/checks", async (req, res, app) => {
+    res.status(202).json(rankChecks.start(app).status);
+  });
+  route("get", "/keyword-rankings/checks/:jobId", async (req, res, app) => {
+    res.json(rankChecks.get(app, req.params.jobId));
+  });
 
   route("get", "/keywords", async (req, res, app) => {
     const market = keywords.market(req.query.country);

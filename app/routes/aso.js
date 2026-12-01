@@ -18,6 +18,7 @@ const managedReviews = require("../lib/storeReviews");
 const reviewReplies = require("../lib/reviewReplies");
 const replyTemplates = require("../lib/reviewTemplates");
 const reviewDraft = require("../lib/reviewDraft");
+const rankChecks = require("../lib/aso/rankChecks");
 const rankTracker = require("../lib/aso/rankTracker");
 const insights = require("../lib/insights");
 const run = (fn) => (req, res, next) =>
@@ -92,6 +93,15 @@ router.delete(
     res.json({ success: true });
   }),
 );
+router.get("/aso/keyword-rankings", run(async (req, res) => {
+  res.json(rankChecks.overview(await ownedApp(req.query.appId)));
+}));
+router.post("/aso/keyword-rankings/checks", run(async (req, res) => {
+  res.status(202).json(rankChecks.start(await ownedApp(req.body?.appId)).status);
+}));
+router.get("/aso/keyword-rankings/checks/:jobId", run(async (req, res) => {
+  res.json(rankChecks.get(await ownedApp(req.query.appId), req.params.jobId));
+}));
 router.post(
   "/aso/ranks",
   run(async (req, res) => {

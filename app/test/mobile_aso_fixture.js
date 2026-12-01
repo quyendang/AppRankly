@@ -21,13 +21,17 @@ function install() {
   scraper.getAppleSearch = async (term, country, limit, options) => {
     searches.push({ term, country, limit, strict: options?.strict });
     await new Promise(resolve => setTimeout(resolve, 15));
-    if (failures.has(term)) throw new Error("RANK_SOURCE_FAILED");
+    if (failures.has(term) || failures.has(country + ":" + term)) throw new Error("RANK_SOURCE_FAILED");
     if (term === "không kết quả") return [];
     if (term === "tài chính") return [competitor];
     if (term === "ví" && limit === 10) return [ownListing, competitor, competitor];
     return country === "vn" ? [competitor, ownListing] : [ownListing, competitor];
   };
-  scraper.getPlaySearch = async () => [];
+  const playSearches = [];
+  scraper.getPlaySearch = async (term, limit, country, language, options) => {
+    playSearches.push({ term, limit, country, language, strict: options?.strict });
+    return [{ appId: google.packageName }];
+  };
   keywords.track(apple, ["sổ chi tiêu", "app chậm", "tài chính", "không kết quả"]);
   keywords.track(google, ["tập trung"]);
   const record = db.prepare(`INSERT INTO aso_rank_history(package_name,platform,keyword_id,store,country,rank,top_n,checked_at,language)
@@ -53,6 +57,6 @@ function install() {
       recommendations: ["trùng", "ghi nhanh các khoản chi", "lặp", "có thể nhập tay", "theo dõi các khoản thu"],
     } };
   };
-  return { db, apple, google, competitor, searches, failures, runs: () => runs };
+  return { db, apple, google, competitor, searches, playSearches, failures, runs: () => runs };
 }
 module.exports = { install };

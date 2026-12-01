@@ -11,9 +11,11 @@ const notifier = require("../lib/notifier");
 const insights = require("../lib/insights");
 const { appDTO, rangeOf } = require("./mobileAnalytics");
 
-const fields = ["refreshIntervalHours", "timezone", "notificationsEnabled", "digest", "digestHour", "digestLocale", "anomalyThreshold", "googlePackages"];
+const { rankMarkets } = require("../lib/aso/markets");
+
+const fields = ["refreshIntervalHours", "timezone", "notificationsEnabled", "digest", "digestHour", "digestLocale", "anomalyThreshold", "googlePackages", "rankCountries"];
 const editable = fields.filter(key => !["timezone", "googlePackages"].includes(key));
-const settings = value => Object.fromEntries(fields.map(key => [key, value[key]]));
+const settings = value => ({ ...Object.fromEntries(fields.map(key => [key, value[key]])), rankMarkets });
 const status = value => ({ status: value?.status || "idle", lastRun: value?.lastRun || null,
   appsChecked: value?.appsChecked ?? null, sources: value?.sources || {} });
 const eventDTO = item => ({ ...item, id: String(item.id) });

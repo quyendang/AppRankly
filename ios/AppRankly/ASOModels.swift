@@ -5,26 +5,40 @@ struct KeywordMarket: Codable, Identifiable, Hashable {
     let country: String
     let language: String
 
-    func label(in locale: Locale) -> String {
+    func name(in locale: Locale) -> String {
         let code = country.uppercased()
-        return "\(locale.localizedString(forRegionCode: code) ?? code) · \(language)"
+        return locale.localizedString(forRegionCode: code) ?? code
     }
+
+    func label(in locale: Locale) -> String { "\(name(in: locale)) · \(language)" }
 }
 
-struct KeywordOverview: Decodable {
-    let market: KeywordMarket
+struct KeywordRankings: Decodable {
     let markets: [KeywordMarket]
-    let keywords: [TrackedKeyword]
+    let keywords: [RankedKeyword]
+    let activeJob: KeywordRankCheck?
 }
 
-struct TrackedKeyword: Decodable, Identifiable {
+struct RankedKeyword: Decodable, Identifiable {
     let id: Int
     let term: String
+    let ranks: [String: KeywordRank]
+    let checkedAt: String?
+}
+
+struct KeywordRank: Decodable {
     let rank: Int?
     let topN: Int?
     let checkedAt: String?
     let attemptedAt: String?
     let status: String
+
+    static func day(_ value: String, locale: Locale) -> String {
+        let date = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value))
+            ?? (try? Date.ISO8601FormatStyle().parse(value))
+        return date?.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(locale))
+            ?? ReportRange.display(value)
+    }
 
     var position: String {
         switch status {
@@ -36,16 +50,16 @@ struct TrackedKeyword: Decodable, Identifiable {
         }
     }
 
-    var detail: String? {
+    func detail(in locale: Locale) -> String? {
         if status == "source_failed" {
-            if let rank, let checkedAt { return AppLanguage.text("Hạng đã lưu #\(rank) · \(ReviewDate.display(checkedAt))") }
+            if let rank, let checkedAt { return AppLanguage.text("Hạng đã lưu #\(rank) · \(Self.day(checkedAt, locale: locale))") }
             if let topN, let checkedAt {
                 let previous = topN > 0 ? AppLanguage.text("Ngoài top \(topN)") : AppLanguage.text("Không có kết quả")
-                return AppLanguage.text("Đã lưu \(previous.lowercased()) · \(ReviewDate.display(checkedAt))")
+                return AppLanguage.text("Đã lưu \(previous.lowercased()) · \(Self.day(checkedAt, locale: locale))")
             }
-            return attemptedAt.map { AppLanguage.text("Lần thử gần nhất \(ReviewDate.display($0))") }
+            return attemptedAt.map { AppLanguage.text("Lần thử gần nhất \(Self.day($0, locale: locale))") }
         }
-        return checkedAt.map { ReviewDate.display($0) }
+        return checkedAt.map { Self.day($0, locale: locale) }
     }
 }
 
@@ -68,16 +82,17 @@ struct KeywordHistory: Decodable {
     let points: [Point]
 }
 
-struct RankCheck: Decodable {
+struct KeywordRankCheck: Decodable {
     let id: String
-    let country: String
+    let countries: [String]
+    let total: Int
+    let processed: Int
     let state: String
     let checked: Int
     let failed: Int
     let error: String?
 }
 
-struct RankCheckRequest: Encodable { let country: String }
 struct NewKeyword: Encodable { let term: String }
 struct SelectedKeywords: Encodable { let terms: [String] }
 struct KeywordChange: Decodable { let added: Int }

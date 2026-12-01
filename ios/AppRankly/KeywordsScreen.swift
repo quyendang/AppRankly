@@ -1,74 +1,66 @@
 import SwiftUI
 
 struct KeywordsScreen: View {
-    private struct Scope: Hashable {
-        var appId: String
-        var country = "us"
-    }
-
     private enum Editor: String, Identifiable {
         case manual, suggestions
         var id: Self { self }
     }
 
+    private struct History: Hashable {
+        let keywordId: Int
+        let term: String
+        let country: String
+    }
+
+    private struct Scope: Equatable {
+        let appId: String
+        let settingsGeneration: Int
+    }
+
     let session: OwnerSession
-    @Environment(\.locale) private var locale
-    @State private var scope: Scope
+    @State private var appId: String
     @State private var apps: [StoreApp] = []
-    @State private var pages: [Scope: KeywordOverview] = [:]
-    @State private var jobs: Set<Scope> = []
-    @State private var notices: [Scope: String] = [:]
+    @State private var pages: [String: KeywordRankings] = [:]
+    @State private var jobs: [String: KeywordRankCheck] = [:]
+    @State private var starting: Set<String> = []
     @State private var error: String?
-    @State private var deleting: TrackedKeyword?
+    @State private var pollErrors: [String: String] = [:]
+    @State private var deleting: RankedKeyword?
+    @State private var history: History?
     @State private var editor: Editor?
-    @State private var loading = false
     @State private var loadingApps = true
     @State private var request = UUID()
 
     init(session: OwnerSession, appId: String = "") {
         self.session = session
-        _scope = State(initialValue: Scope(appId: appId))
+        _appId = State(initialValue: appId)
     }
 
-    private var app: StoreApp? { apps.first { $0.id == scope.appId } }
-    private var page: KeywordOverview? { pages[scope] }
-    private var market: KeywordMarket { page?.market ?? .init(country: scope.country, language: "en") }
-    private var markets: [KeywordMarket] { page?.markets ?? pages.values.first?.markets ?? [market] }
+    private var app: StoreApp? { apps.first { $0.id == appId } }
+    private var page: KeywordRankings? { pages[appId] }
+    private var market: KeywordMarket? { page?.markets.first }
+    private var scope: Scope { Scope(appId: appId, settingsGeneration: session.rankSettingsGeneration) }
 
     var body: some View {
         List {
             if !apps.isEmpty {
-                Section {
-                    AppPicker(apps: apps, selection: $scope.appId)
-                    Picker("Thị trường", selection: $scope.country) {
-                        ForEach(markets) { Text($0.label(in: locale)).tag($0.country) }
-                    }
-                    .accessibilityIdentifier("keyword-market")
-                }
+                Section { AppPicker(apps: apps, selection: $appId) }
             }
             if let app {
-                keywordRows(app)
-                Section {
-                    Button("Kiểm tra thứ hạng", systemImage: "arrow.clockwise") {
-                        let target = scope
-                        Task { await checkRanks(target) }
-                    }
-                    .disabled(jobs.contains(scope) || page?.keywords.isEmpty != false)
-                    if jobs.contains(scope) { ProgressView("Đang kiểm tra \(market.country.uppercased())…") }
-                    if let note = notices[scope] { Text(note).foregroundStyle(.secondary) }
-                } footer: {
-                    Text("Dựa trên tìm kiếm công khai của store. Mỗi lượt ưu tiên tối đa 20 từ chưa kiểm tra hoặc kiểm tra lâu nhất.")
-                }
+                rankActions
+                keywordRows
                 Section("ASO") {
                     NavigationLink {
                         ASOListingScreen(session: session, app: app)
                     } label: {
                         Label("Trang store", systemImage: "storefront")
                     }
-                    NavigationLink {
-                        CompetitorScreen(session: session, app: app, market: market)
-                    } label: {
-                        Label("Đối thủ", systemImage: "person.2")
+                    if let market {
+                        NavigationLink {
+                            CompetitorScreen(session: session, app: app, market: market)
+                        } label: {
+                            Label("Đối thủ", systemImage: "person.2")
+                        }
                     }
                     NavigationLink {
                         CampaignScreen(session: session, app: app)
@@ -77,7 +69,9 @@ struct KeywordsScreen: View {
                     }
                 }
             }
-            if loading || loadingApps { ProgressView("Đang tải từ khóa…") }
+            if loadingApps || (app != nil && page == nil && error == nil) {
+                ProgressView("Đang tải từ khóa…")
+            }
             if let error {
                 Text(error).foregroundStyle(.secondary)
                 Button("Thử lại") { Task { await refresh() } }
@@ -92,28 +86,41 @@ struct KeywordsScreen: View {
                     Button("Nhập từ khóa", systemImage: "plus") { editor = .manual }
                     Button("Gợi ý bằng AI", systemImage: "sparkles") { editor = .suggestions }
                 }
-                .disabled(app == nil || page == nil)
+                .disabled(app == nil || market == nil)
                 .accessibilityIdentifier("keyword-add-menu")
             }
         }
-        .task(id: session.catalogGeneration) { await loadApps(); await load(scope) }
-        .task(id: scope) { await load(scope) }
+        .task(id: session.catalogGeneration) { await loadApps() }
+        .task(id: scope) { await load(scope.appId) }
+        .task(id: jobs[appId]?.state == "running" ? jobs[appId]?.id : nil) {
+            if let job = jobs[appId], job.state == "running" {
+                await watch(job.id, for: appId)
+            }
+        }
         .refreshable { await refresh() }
+        .navigationDestination(item: $history) { target in
+            if let app {
+                KeywordHistoryScreen(session: session, app: app, keywordId: target.keywordId,
+                    term: target.term, country: target.country)
+            }
+        }
         .sheet(item: $editor) { editor in
             if let app {
                 switch editor {
                 case .manual:
-                    AddKeywordSheet(session: session, app: app) { await refresh() }
+                    AddKeywordSheet(session: session, app: app) { await load(app.id) }
                 case .suggestions:
-                    KeywordSuggestionSheet(session: session, app: app, market: market) { await refresh() }
+                    if let market {
+                        KeywordSuggestionSheet(session: session, app: app, market: market) { await load(app.id) }
+                    }
                 }
             }
         }
         .confirmationDialog("Bỏ theo dõi từ khóa?", isPresented: Binding(get: { deleting != nil },
             set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
-            Button("Bỏ theo dõi", role: .destructive) {
-                if let deleting {
-                    let target = scope
+            if let deleting {
+                Button("Bỏ theo dõi", role: .destructive) {
+                    let target = appId
                     Task { await delete(deleting, in: target) }
                 }
             }
@@ -122,34 +129,49 @@ struct KeywordsScreen: View {
         }
     }
 
-    private func keywordRows(_ app: StoreApp) -> some View {
+    private var keywordRows: some View {
         Section("Đang theo dõi") {
-            if let page, page.keywords.isEmpty {
-                Text("Chưa theo dõi từ khóa nào.").foregroundStyle(.secondary)
-            }
-            ForEach(page?.keywords ?? []) { item in
-                NavigationLink {
-                    KeywordHistoryScreen(session: session, app: app, keywordId: item.id,
-                        term: item.term, country: scope.country)
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        LabeledContent(item.term, value: item.position)
-                            .monospacedDigit()
-                        if let detail = item.detail {
-                            Text(detail).font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .swipeActions(allowsFullSwipe: false) {
-                    Button("Bỏ theo dõi", systemImage: "trash", role: .destructive) { deleting = item }
+            if let page {
+                if page.keywords.isEmpty {
+                    Text("Chưa theo dõi từ khóa nào.").foregroundStyle(.secondary)
+                } else {
+                    KeywordRankTable(page: page, open: { keyword, country in
+                        history = History(keywordId: keyword.id, term: keyword.term, country: country)
+                    }, remove: { deleting = $0 })
+                    .listRowInsets(EdgeInsets())
                 }
             }
         }
     }
 
+    private var rankActions: some View {
+        Section {
+            Button("Kiểm tra thứ hạng", systemImage: "arrow.clockwise") {
+                let target = appId
+                Task { await checkRanks(target) }
+            }
+            .disabled(starting.contains(appId) || jobs[appId]?.state == "running" || page?.keywords.isEmpty != false)
+            if let job = jobs[appId] {
+                switch job.state {
+                case "running":
+                    ProgressView(value: Double(job.processed), total: Double(max(1, job.total))) {
+                        Text("Đã xử lý \(job.processed)/\(job.total) cặp từ khóa và thị trường")
+                    }
+                case "completed":
+                    Text("Hoàn tất. \(job.checked) cặp có kết quả, \(job.failed) cặp gặp lỗi.").foregroundStyle(.secondary)
+                default:
+                    Text("Lượt kiểm tra bị gián đoạn. \(job.checked) cặp đã có kết quả.").foregroundStyle(.secondary)
+                }
+            }
+            if let pollError = pollErrors[appId] { Text(pollError).foregroundStyle(.secondary) }
+        } footer: {
+            Text("Mỗi lượt kiểm tra tối đa 20 từ khóa ở mọi thị trường đã chọn trong Cài đặt.")
+        }
+    }
+
     private func refresh() async {
         if apps.isEmpty { await loadApps() }
-        await load(scope)
+        await load(appId)
     }
 
     private func loadApps() async {
@@ -159,65 +181,161 @@ struct KeywordsScreen: View {
             let catalog = try await session.get(AppCatalog.self, at: ["apps"])
             guard !Task.isCancelled else { return }
             apps = catalog.apps
-            if !apps.contains(where: { $0.id == scope.appId }) { scope.appId = apps.first?.id ?? "" }
+            if !apps.contains(where: { $0.id == appId }) { appId = apps.first?.id ?? "" }
+            if apps.isEmpty { error = nil }
         } catch {
             if !Task.isCancelled { self.error = ASOMessage.text(error) }
         }
     }
 
-    private func load(_ target: Scope) async {
-        guard !target.appId.isEmpty else { return }
+    private func path(for target: String) -> [String] { ["apps", target, "keyword-rankings"] }
+
+    private func load(_ target: String) async {
+        guard !target.isEmpty, target == appId else { return }
         let id = UUID()
         request = id
         error = nil
-        loading = true
-        defer { if request == id { loading = false } }
         do {
-            let page = try await session.get(KeywordOverview.self, at: ["apps", target.appId, "keywords"],
-                query: [.init(name: "country", value: target.country)])
-            guard request == id, !Task.isCancelled, scope == target else { return }
-            pages[target] = page
+            let next = try await session.get(KeywordRankings.self, at: path(for: target))
+            guard request == id, !Task.isCancelled, appId == target else { return }
+            pages[target] = next
+            if let active = next.activeJob, jobs[target]?.id != active.id {
+                jobs[target] = active
+            }
         } catch {
-            if request == id && !Task.isCancelled { self.error = ASOMessage.text(error) }
+            if request == id, !Task.isCancelled, appId == target { self.error = ASOMessage.text(error) }
         }
     }
 
-    private func delete(_ keyword: TrackedKeyword, in target: Scope) async {
+    private func delete(_ keyword: RankedKeyword, in target: String) async {
         do {
-            _ = try await session.write(ReviewMutation.self, at: ["apps", target.appId, "keywords", String(keyword.id)],
+            _ = try await session.write(ReviewMutation.self, at: ["apps", target, "keywords", String(keyword.id)],
                 method: "DELETE", body: ASOEmptyBody())
-            if scope == target { await load(target) }
+            await load(target)
         } catch {
-            if scope == target { self.error = ASOMessage.text(error) }
+            if appId == target { self.error = ASOMessage.text(error) }
         }
     }
 
-    private func checkRanks(_ target: Scope) async {
-        guard jobs.insert(target).inserted else { return }
-        notices[target] = nil
-        defer { jobs.remove(target) }
-        let path = ["apps", target.appId, "rank-checks"]
+    private func checkRanks(_ target: String) async {
+        guard starting.insert(target).inserted else { return }
+        defer { starting.remove(target) }
         do {
-            var job = try await session.write(RankCheck.self, at: path, body: RankCheckRequest(country: target.country))
-            for _ in 0..<150 {
-                if job.state != "running" { break }
-                try await Task.sleep(for: .seconds(2))
-                job = try await session.get(RankCheck.self, at: path + [job.id])
-            }
-            switch job.state {
-            case "completed":
-                notices[target] = job.failed > 0
-                    ? "Đã kiểm tra \(job.checked) từ khóa. \(job.failed) từ gặp lỗi nguồn."
-                    : "Đã kiểm tra \(job.checked) từ khóa."
-            case "failed":
-                notices[target] = "Lỗi nguồn tìm kiếm. Hạng đã lưu vẫn có thể xem."
-            default:
-                notices[target] = "Máy chủ vẫn đang kiểm tra. Tải lại danh sách để xem kết quả."
-            }
-            if scope == target { await load(target) }
+            jobs[target] = try await session.write(KeywordRankCheck.self, at: path(for: target) + ["checks"],
+                body: ASOEmptyBody())
         } catch {
-            if !Task.isCancelled { notices[target] = ASOMessage.text(error) }
+            if !Task.isCancelled, appId == target { self.error = ASOMessage.text(error) }
         }
+    }
+
+    private func watch(_ jobId: String, for target: String) async {
+        pollErrors[target] = nil
+        while !Task.isCancelled {
+            do {
+                try await Task.sleep(for: .seconds(pollErrors[target] == nil ? 3 : 6))
+                let job = try await session.get(KeywordRankCheck.self, at: path(for: target) + ["checks", jobId])
+                guard !Task.isCancelled, appId == target else { return }
+                pollErrors[target] = nil
+                if job.state != "running" {
+                    await load(target)
+                    if jobs[target]?.id == jobId { jobs[target] = job }
+                    return
+                }
+                jobs[target] = job
+            } catch {
+                guard !Task.isCancelled, appId == target else { return }
+                if (error as? APIClient.Failure)?.code == "RANK_CHECK_NOT_FOUND" {
+                    await load(target)
+                    if jobs[target]?.id == jobId { jobs[target] = nil }
+                    return
+                }
+                pollErrors[target] = ASOMessage.text(error)
+            }
+        }
+    }
+}
+
+private struct KeywordRankTable: View {
+    let page: KeywordRankings
+    let open: (RankedKeyword, String) -> Void
+    let remove: (RankedKeyword) -> Void
+    @Environment(\.locale) private var locale
+    @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 78
+    @ScaledMetric(relativeTo: .body) private var headerHeight: CGFloat = 52
+    @ScaledMetric(relativeTo: .body) private var columnWidth: CGFloat = 130
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                header(Text("Từ khóa"))
+                ForEach(page.keywords) { keyword in
+                    cell(Text(keyword.term).font(.subheadline.weight(.medium)))
+                        .contextMenu {
+                            Button("Bỏ theo dõi", systemImage: "trash", role: .destructive) { remove(keyword) }
+                        }
+                        .accessibilityAction(named: Text("Bỏ theo dõi")) { remove(keyword) }
+                }
+            }
+            .accessibilitySortPriority(1)
+            Divider()
+            ScrollView(.horizontal) {
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        ForEach(page.markets) { market in header(Text(market.name(in: locale))) }
+                        header(Text("Ngày"))
+                    }
+                    ForEach(page.keywords) { keyword in
+                        HStack(spacing: 0) {
+                            ForEach(page.markets) { market in
+                                let rank = keyword.ranks[market.country]
+                                let position = rank?.position ?? AppLanguage.text("Chưa kiểm tra")
+                                let detail = rank?.detail(in: locale)
+                                Button {
+                                    open(keyword, market.country)
+                                } label: {
+                                    cell(VStack(alignment: .leading, spacing: 3) {
+                                        Text(position)
+                                            .font(.subheadline.weight(.medium))
+                                        if let detail {
+                                            Text(detail).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    })
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("\(keyword.term), \(market.name(in: locale))")
+                                .accessibilityValue([position, detail].compactMap { $0 }.joined(separator: ", "))
+                                .accessibilityHint("Mở lịch sử thứ hạng")
+                            }
+                            let date = keyword.checkedAt.map { KeywordRank.day($0, locale: locale) } ?? "—"
+                            cell(Text(date).font(.subheadline))
+                                .accessibilityLabel(Text(verbatim: "\(AppLanguage.text("Ngày")), \(keyword.term)"))
+                                .accessibilityValue(date)
+                        }
+                    }
+                }
+            }
+            .defaultScrollAnchor(.leading)
+        }
+        .monospacedDigit()
+    }
+
+    private func header(_ title: Text) -> some View {
+        title.font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .frame(width: columnWidth, height: headerHeight, alignment: .leading)
+            .background(.quaternary.opacity(0.35))
+            .overlay(alignment: .bottom) { Divider() }
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func cell<Content: View>(_ content: Content) -> some View {
+        content
+            .lineLimit(2)
+            .padding(.horizontal, 10)
+            .frame(width: columnWidth, height: rowHeight, alignment: .leading)
+            .contentShape(Rectangle())
+            .overlay(alignment: .bottom) { Divider() }
     }
 }
 

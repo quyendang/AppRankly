@@ -62,6 +62,18 @@ struct SettingsView: View {
                 if let syncMessage { Text(syncMessage).foregroundStyle(.secondary) }
             }
             if let settings, let preferences {
+                if let markets = settings.rankMarkets, let countries = settings.rankCountries {
+                    Section {
+                        NavigationLink {
+                            RankMarketSettingsScreen(session: session, markets: markets, countries: countries) { saved in
+                                self.settings = saved
+                                session.rankSettingsChanged()
+                            }
+                        } label: {
+                            Label("Thị trường xếp hạng", systemImage: "globe")
+                        }
+                    }
+                }
                 packages(settings.googlePackages)
                 preferencesSection(settings, preferences)
             }
@@ -160,11 +172,11 @@ struct SettingsView: View {
             async let settings = session.get(ServerSettings.self, at: ["settings"])
             async let integrations = session.get(Integrations.self, at: ["integrations"])
             async let sync = session.get(SyncStatus.self, at: ["sync"])
-            let (loaded, connections, state) = try await (settings, integrations, sync)
+            let loaded = try await settings
             self.settings = loaded
             preferences = loaded.preferences
-            self.integrations = connections
-            syncStatus = state
+            self.integrations = try await integrations
+            syncStatus = try await sync
         }
     }
 
@@ -258,5 +270,89 @@ struct SettingsView: View {
         defer { busy = false }
         do { try await operation() }
         catch { if !Task.isCancelled { message = OwnerMessage.text(error) } }
+    }
+}
+
+
+private struct RankMarketSettingsScreen: View {
+    let session: OwnerSession
+    let markets: [KeywordMarket]
+    let onSaved: (ServerSettings) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
+    @State private var countries: [String]
+    @State private var query = ""
+    @State private var busy = false
+    @State private var error: String?
+    private let initial: [String]
+    private let limit = 20
+
+    init(session: OwnerSession, markets: [KeywordMarket], countries: [String], onSaved: @escaping (ServerSettings) -> Void) {
+        self.session = session
+        self.markets = markets
+        self.onSaved = onSaved
+        initial = countries
+        _countries = State(initialValue: countries)
+    }
+
+    private var visibleMarkets: [KeywordMarket] {
+        let search = fold(query.trimmingCharacters(in: .whitespacesAndNewlines))
+        return markets.filter { market in
+            search.isEmpty || market.country.contains(search) || fold(market.name(in: locale)).contains(search)
+        }.sorted { $0.name(in: locale).compare($1.name(in: locale), locale: locale) == .orderedAscending }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                Text("Đã chọn \(countries.count)/\(limit) thị trường.")
+                Text(countries.compactMap { code in markets.first { $0.country == code }?.name(in: locale) }
+                    .formatted(.list(type: .and).locale(locale)))
+            } footer: {
+                Text("Áp dụng cho mọi ứng dụng trên máy chủ.")
+            }
+            Section {
+                ForEach(visibleMarkets) { market in
+                    let selected = countries.contains(market.country)
+                    Toggle(isOn: Binding(get: { countries.contains(market.country) }, set: { enabled in
+                        if enabled { countries.append(market.country) }
+                        else { countries.removeAll { $0 == market.country } }
+                    })) {
+                        LabeledContent(market.name(in: locale), value: market.country.uppercased())
+                    }
+                    .disabled(busy || (selected ? countries.count == 1 : countries.count >= limit))
+                }
+                if visibleMarkets.isEmpty { Text("Không tìm thấy thị trường phù hợp.").foregroundStyle(.secondary) }
+            }
+            if let error { Text(error).foregroundStyle(.secondary) }
+        }
+        .appNavigationTitle("Thị trường xếp hạng")
+        .searchable(text: $query, prompt: "Tìm theo tên hoặc mã quốc gia")
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Lưu cài đặt") { Task { await save() } }
+                    .disabled(busy || countries == initial)
+            }
+        }
+    }
+
+    private func fold(_ value: String) -> String {
+        value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: locale)
+            .replacingOccurrences(of: "đ", with: "d")
+    }
+
+    private func save() async {
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            let saved = try await session.write(ServerSettings.self, at: ["settings"], method: "PUT",
+                body: RankMarketPreferences(rankCountries: countries))
+            onSaved(saved)
+            dismiss()
+        } catch {
+            self.error = ASOMessage.text(error)
+        }
     }
 }

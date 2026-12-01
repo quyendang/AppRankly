@@ -118,6 +118,80 @@ const { createApp } = require("../server");
     const stored = (await call(inVN)).keywords;
     assert.ok(stored.some(row => row.term === "ghi chép tiền" && row.source === "ai"));
     assert.ok(!stored.some(row => row.term === "theo dõi thu nhập"));
+    const webLogin = await fetch(origin + "/api/auth/login", {
+      method: "POST", headers: { Origin: origin, "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    });
+    assert.equal(webLogin.status, 200);
+    async function web(route, method = "GET", body) {
+      const response = await fetch(origin + "/api" + route, {
+        method, headers: { Origin: origin, Cookie: webLogin.headers.get("set-cookie"), "Content-Type": "application/json" },
+        body: body && JSON.stringify(body),
+      });
+      return { status: response.status, ...(await response.json()) };
+    }
+    const settings = await web("/settings");
+    assert.deepEqual(settings.rankCountries, ["us"]);
+    const available = settings.rankMarkets.map(market => market.country);
+    assert.ok(available.length > 20);
+    for (const invalid of [[], ["us", "us"], ["zz"], available.slice(0, 21)]) {
+      assert.equal((await call("/settings", { rankCountries: invalid }, "PUT")).status, 400);
+      assert.equal((await web("/settings", "PUT", { rankCountries: invalid })).status, 400);
+    }
+    assert.equal((await call("/settings", { rankCountries: available.slice(0, 20) }, "PUT")).status, 200);
+    assert.equal((await call("/settings", { rankCountries: ["vn", "ca"] }, "PUT")).status, 200);
+    assert.deepEqual((await web("/settings")).rankCountries, ["vn", "ca"]);
+
+    const matrix = "/keyword-rankings";
+    const appleQuery = "?appId=" + encodeURIComponent(fixture.apple.id);
+    const webMatrix = "/aso" + matrix;
+    assert.equal((await api(apple + matrix)).status, 401);
+    assert.equal((await call("/apps/google:unowned" + matrix)).status, 404);
+    const before = await call(apple + matrix);
+    const previous = before.keywords.find(row => row.term === "sổ chi tiêu").ranks.vn;
+    assert.equal(previous.rank, 2);
+    assert.equal(before.keywords.find(row => row.term === "sổ chi tiêu").ranks.ca.status, "unchecked");
+    assert.deepEqual((await web(webMatrix + appleQuery)).markets.map(market => market.country), ["vn", "ca"]);
+
+    fixture.failures.add("vn:sổ chi tiêu");
+    const job = await call(apple + matrix + "/checks", {});
+    assert.equal(job.status, 202);
+    assert.equal((await web(webMatrix + "/checks", "POST", { appId: fixture.apple.id })).id, job.id);
+    assert.equal((await call(apple + matrix)).activeJob.id, job.id);
+    assert.equal((await call(google + matrix + "/checks/" + job.id)).status, 404);
+    assert.equal((await web(webMatrix + "/checks/" + job.id + "?appId=" + encodeURIComponent(fixture.google.id))).status, 404);
+    assert.equal((await web("/settings", "PUT", { rankCountries: ["br", "au"] })).status, 200);
+    assert.deepEqual((await call("/settings")).rankCountries, ["br", "au"]);
+    const rankChecks = require("../lib/aso/rankChecks");
+    async function finishedMatrix(id) {
+      for (let attempt = 0; attempt < 90; attempt++) {
+        const status = rankChecks.get(fixture.apple, id);
+        if (status.state !== "running") return status;
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      throw new Error("matrix rank check did not finish");
+    }
+    const result = await finishedMatrix(job.id);
+    assert.deepEqual(result.countries, ["vn", "ca"]);
+    assert.equal(result.state, "completed");
+    assert.equal(result.processed, before.keywords.length * 2);
+    assert.equal(result.failed, 1);
+    assert.equal((await web(webMatrix + "/checks/" + job.id + appleQuery)).checked, result.total - 1);
+
+    const playResult = await rankChecks.start(fixture.google).done;
+    assert.equal(playResult.checked, 2);
+    assert.deepEqual(fixture.playSearches.map(({ country, language }) => [country, language]), [["br", "pt"], ["au", "en"]]);
+    assert.ok((await call(google + matrix)).keywords.every(row => row.ranks.br.rank === 1 && row.ranks.au.rank === 1));
+    assert.deepEqual((await call(apple + matrix)).markets.map(market => market.country), ["br", "au"]);
+    await web("/settings", "PUT", { rankCountries: ["vn", "ca"] });
+    const after = (await call(apple + matrix)).keywords.find(row => row.term === "sổ chi tiêu");
+    assert.equal(after.ranks.vn.status, "source_failed");
+    assert.equal(after.ranks.vn.checkedAt, previous.checkedAt);
+    assert.equal(after.ranks.vn.rank, previous.rank);
+    assert.equal(after.ranks.ca.rank, 1);
+    assert.equal(after.checkedAt, after.ranks.ca.checkedAt);
+    fixture.failures.clear();
+
     await call(apple + "/keywords/" + term("sổ chi tiêu").id, undefined, "DELETE");
     assert.equal((await call(apple + "/keywords/" + term("sổ chi tiêu").id + "/history")).status, 404);
     const additional = Array.from({ length: 22 }, (_, index) => "keyword " + index);
@@ -126,6 +200,21 @@ const { createApp } = require("../server");
     assert.equal((await wait((await call(apple + "/rank-checks", { country: "vn" })).id)).checked, 20);
     assert.ok((await call(inVN)).keywords.every(row => row.status !== "unchecked"),
       "repeated batches do not starve later keywords");
+    const offset = fixture.searches.length;
+    const batch = await rankChecks.start(fixture.apple).done;
+    assert.equal(batch.total, 40);
+    assert.equal(batch.checked, 40);
+    const byCountry = country => fixture.searches.slice(offset).filter(search => search.country === country).map(search => search.term).sort();
+    assert.deepEqual(byCountry("vn"), byCountry("ca"));
+    assert.equal(byCountry("ca").length, 20);
+    assert.ok(byCountry("ca").every(term => additional.includes(term)), "markets without a check take priority");
+
+    await web("/settings", "PUT", { rankCountries: ["au"] });
+    const beforeScheduled = fixture.searches.length;
+    await require("../lib/insights").runScheduled();
+    assert.equal(fixture.searches.slice(beforeScheduled).length, 20);
+    assert.ok(fixture.searches.slice(beforeScheduled).every(search => search.country === "au"));
+    assert.equal(fixture.playSearches.at(-1).country, "au");
     console.log("PASS mobile ASO market isolation, partial rank checks, history, competitor/campaign scopes and keyword AI consent");
   } finally {
     server.close();

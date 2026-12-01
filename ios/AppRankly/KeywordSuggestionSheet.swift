@@ -3,10 +3,12 @@ import SwiftUI
 struct KeywordSuggestionSheet: View {
     let session: OwnerSession
     let app: StoreApp
-    let market: KeywordMarket
+    let initialMarket: KeywordMarket
     let onAdded: () async -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
+    @State private var country: String
+    @State private var markets: [KeywordMarket]
     @State private var count = 15
     @State private var preview: KeywordPreview?
     @State private var suggestions: [KeywordSuggestions.Item] = []
@@ -14,12 +16,24 @@ struct KeywordSuggestionSheet: View {
     @State private var busy = false
     @State private var error: String?
 
+    init(session: OwnerSession, app: StoreApp, market: KeywordMarket, onAdded: @escaping () async -> Void) {
+        self.session = session
+        self.app = app
+        self.initialMarket = market
+        self.onAdded = onAdded
+        _country = State(initialValue: market.country)
+        _markets = State(initialValue: [market])
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     LabeledContent("Ứng dụng", value: app.name)
-                    LabeledContent("Thị trường", value: market.label(in: locale))
+                    Picker("Thị trường", selection: $country) {
+                        ForEach(markets) { Text($0.label(in: locale)).tag($0.country) }
+                    }
+                    .disabled(busy || !suggestions.isEmpty)
                     if suggestions.isEmpty {
                         Picker("Số gợi ý", selection: $count) {
                             ForEach([10, 15, 20, 25], id: \.self) { Text(String($0)).tag($0) }
@@ -77,13 +91,20 @@ struct KeywordSuggestionSheet: View {
             }
         }
         .interactiveDismissDisabled(busy)
+        .task {
+            if let settings = try? await session.get(ServerSettings.self, at: ["settings"]),
+               let catalog = settings.rankMarkets, catalog.contains(initialMarket) {
+                markets = catalog.sorted { $0.name(in: locale).compare($1.name(in: locale), locale: locale) == .orderedAscending }
+            }
+        }
+        .onChange(of: country) { preview = nil; error = nil }
         .onChange(of: count) { preview = nil; error = nil }
     }
 
     private func makePreview() async {
         await perform {
             preview = try await session.write(KeywordPreview.self, at: ["ai", "previews"],
-                body: KeywordSuggestionRequest(appId: app.id, country: market.country, count: count))
+                body: KeywordSuggestionRequest(appId: app.id, country: country, count: count))
         }
     }
 

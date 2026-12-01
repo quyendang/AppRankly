@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { revenueSummary, usdSummary } from "./revenue.js";
-import { BulkReplyDialog, CountryTable, EventsPanel, RankHistory, TemplatePicker, renderTemplate, useTemplates } from "./insights.jsx";
+import { BulkReplyDialog, CountryTable, EventsPanel, TemplatePicker, renderTemplate, useTemplates } from "./insights.jsx";
 import {
   LayoutGrid,
   Smartphone,
@@ -33,6 +33,7 @@ import { buildTasks } from "./tasks.js";
 import { Num, Skel, Toasts, toast, transition } from "./motion.jsx";
 import { NotificationsDialog } from "./notifications.jsx";
 import { ActionInbox, AppRow, CommandPalette, Delta, PurchasesPanel, ReleaseImpact, SyncDots, SyncProgress } from "./today.jsx";
+import { KeywordRankings, RankMarketSettings } from "./keywordRankings.jsx";
 import { trendSeries } from "./series.js";
 import {
   AppIcon,
@@ -128,7 +129,7 @@ export default function App() {
 
     [aiResult, setAiResult] = useState(null),
     [refresh, setRefresh] = useState(0);
-  const [rankCountry, setRankCountry] = useState("us");
+  const [keywordRevision, setKeywordRevision] = useState(0);
   const [reviewFilter, setReviewFilter] = useState("allReviews");
   const [picked, setPicked] = useState([]),
     [digestPreview, setDigestPreview] = useState("");
@@ -164,8 +165,7 @@ export default function App() {
   const entry = current ? asoById[current.id] : null;
   const asoData = entry?.data || null,
     asoBusy = !!current && !asoData && !asoErrors[current.id],
-    events = entry?.events || [],
-    rankHistory = entry?.history || [];
+    events = entry?.events || [];
   const setAsoData = (fn) => current && setAsoById((all) => ({ ...all, [current.id]: { ...all[current.id], data: typeof fn === "function" ? fn(all[current.id]?.data) : fn } }));
   const setEvents = (list) => current && setAsoById((all) => ({ ...all, [current.id]: { ...all[current.id], events: list } }));
   const filtered = apps
@@ -219,11 +219,10 @@ export default function App() {
       const id = encodeURIComponent(appId);
       const work = Promise.all([
         api("/api/aso/app/" + id),
-        api("/api/aso/ranks/history?appId=" + id).catch(() => ({ history: [] })),
         api("/api/aso/events?appId=" + id).catch(() => ({ events: [] })),
       ])
-        .then(([next, history, eventList]) => {
-          setAsoById((all) => ({ ...all, [appId]: { data: next, history: history.history, events: eventList.events } }));
+        .then(([next, eventList]) => {
+          setAsoById((all) => ({ ...all, [appId]: { data: next, events: eventList.events } }));
           setAsoErrors((all) => { const copy = { ...all }; delete copy[appId]; return copy; });
           setAiResult((r) => (appId === current?.id ? next.aiResult || null : r));
         })
@@ -841,11 +840,14 @@ export default function App() {
     if (!current)
       return <Empty title="firstConnection" text="firstConnectionHint" />;
     const listing = asoData?.listing,
-      keywords = asoData?.keywords || [],
       reviewList = asoData?.reviews || [];
     return (
       <>
-        {asoErrors[current.id] && !asoData ? (
+        {detailTab === "keywords" ? (
+          <KeywordRankings key={current.id} appId={current.id} revision={keywordRevision}
+            events={events} theme={resolvedTheme} formatDate={formatDate} onError={handleError}
+            onSuggest={(country, tracked) => setModal({ type: "keywords", country, tracked })} />
+        ) : asoErrors[current.id] && !asoData ? (
           <Panel title={t(detailTab)}>
             <p className="content-message" role="alert">{t(asoErrors[current.id], { defaultValue: t("OPERATION_FAILED") })}</p>
             <Button icon={RefreshCw} onClick={() => loadASO(current.id, { force: true })}>{t("retry")}</Button>
@@ -908,143 +910,6 @@ export default function App() {
                 <p className="fine-print">{t("aiPrivacy")}</p>
               </Panel>
             </div>
-          </>
-        ) : detailTab === "keywords" ? (
-          <>
-          <Panel
-            title={t("keywords")}
-            action={
-              <div className="panel-actions">
-                <Button icon={Sparkles} disabled={busy} onClick={() => setModal({ type: "keywords" })}>{t("suggestKeywords")}</Button>
-                <Button
-                  disabled={busy || !keywords.length}
-                  onClick={() =>
-                    action(async () => {
-                      await api("/api/aso/ranks", {
-                        method: "POST",
-                        body: { appId: current.id, country: rankCountry },
-                      });
-                      await loadASO(current.id, { force: true });
-                    })
-                  }
-                >
-                  {t("checkRanks")}
-                </Button>
-              </div>
-            }
-          >
-            <div className="rank-context">
-              <FormField label={t("rankMarket")}>
-                <select
-                  value={rankCountry}
-                  onChange={(e) => setRankCountry(e.target.value)}
-                >
-                  {["us", "vn", "gb", "jp", "kr", "de", "fr"].map((code) => (
-                    <option key={code} value={code}>
-                      {new Intl.DisplayNames([i18n.language], {
-                        type: "region",
-                      }).of(code.toUpperCase())}{" "}
-                      ·{" "}
-                      {
-                        {
-                          us: "en",
-                          vn: "vi",
-                          gb: "en",
-                          jp: "ja",
-                          kr: "ko",
-                          de: "de",
-                          fr: "fr",
-                        }[code]
-                      }
-                    </option>
-                  ))}
-                </select>
-              </FormField>
-              <p className="fine-print">{t("rankSourceHelp")}</p>
-            </div>
-            <form
-              className="inline-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const term = new FormData(e.currentTarget).get("term");
-                action(async () => {
-                  await api("/api/aso/keywords", {
-                    method: "POST",
-                    body: { appId: current.id, term },
-                  });
-                  await loadASO(current.id, { force: true });
-                }, "keywordCreated");
-                e.currentTarget.reset();
-              }}
-            >
-              <input
-                name="term"
-                required
-                maxLength={80}
-                aria-label={t("keyword")}
-                placeholder={t("keywordPlaceholder")}
-              />
-              <Button type="submit" primary disabled={busy}>
-                {t("addKeyword")}
-              </Button>
-            </form>
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>{t("keyword")}</th>
-                    <th>{t("rank")}</th>
-                    <th>{t("date")}</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {keywords.map((k) => {
-                    const rank = asoData.ranks.find(
-                      (r) => r.keyword_id === k.id && r.country === rankCountry,
-                    );
-                    return (
-                      <tr key={k.id}>
-                        <td>{k.term}</td>
-                        <td>
-                          {rank?.rank ??
-                            (rank
-                              ? rank.top_n
-                                ? t("rankNotFound", { count: rank.top_n })
-                                : t("rankNoResults")
-                              : "—")}
-                        </td>
-                        <td>{rank ? formatDate(rank.checked_at) : "—"}</td>
-                        <td>
-                          <button
-                            className="icon-button"
-                            aria-label={t("delete") + " " + k.term}
-                            onClick={() =>
-                              action(async () => {
-                                await api("/api/aso/keywords/" + k.id, {
-                                  method: "DELETE",
-                                });
-                                await loadASO(current.id, { force: true });
-                              })
-                            }
-                          >
-                            <Trash2 className="icon" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            {!keywords.length && (
-              <div className="empty-hint">
-                <p className="content-message">{t("noKeywords")}</p>
-                <Button primary icon={Sparkles} onClick={() => setModal({ type: "keywords" })}>{t("suggestKeywords")}</Button>
-              </div>
-            )}
-          </Panel>
-          <RankHistory history={rankHistory} events={events} theme={resolvedTheme} />
           </>
         ) : detailTab === "competitors" ? (
           <Panel title={t("competitors")}>
@@ -1402,6 +1267,8 @@ export default function App() {
               <option value="en">English</option>
             </select>
           </FormField>
+          {settings?.rankMarkets?.length > 0 && <RankMarketSettings settings={settings} onError={handleError}
+            onSaved={next => { setSettings(next); notify("settingsSaved"); }} />}
           {settings && (
             <form
               onSubmit={(e) => {
@@ -1687,9 +1554,9 @@ export default function App() {
         />
       )}
       {modal?.type === "keywords" && current && (
-        <KeywordSuggestDialog app={current} country={rankCountry} tracked={(asoData?.keywords || []).length}
+        <KeywordSuggestDialog app={current} country={modal.country} tracked={modal.tracked} markets={settings?.rankMarkets || []}
           onClose={() => setModal(null)}
-          onAdded={(count) => { setModal(null); toast(t("keywordsAdded", { count })); loadASO(current.id, { force: true }); }} />
+          onAdded={(count) => { setModal(null); toast(t("keywordsAdded", { count })); setKeywordRevision(value => value + 1); }} />
       )}
       {modal?.type === "bulk" && <BulkReplyDialog app={current} busy={busy} action={action} error={error}
         reviews={(asoData?.reviews || []).filter(r => picked.includes(r.id))}
@@ -1791,7 +1658,7 @@ function ReviewReplyDialog({ app, review, busy, action, error, onClose, onSaved 
   </Dialog>;
 }
 // Suggest keywords with AI: preview exactly what is sent, confirm, then choose which suggestions to track.
-function KeywordSuggestDialog({ app, country, tracked, onClose, onAdded }) {
+function KeywordSuggestDialog({ app, country, markets, tracked, onClose, onAdded }) {
   const { t, i18n } = useTranslation();
   const [step, setStep] = useState("setup"),
     [market, setMarket] = useState(country),
@@ -1856,7 +1723,7 @@ function KeywordSuggestDialog({ app, country, tracked, onClose, onAdded }) {
           <p className="modal-intro">{t("suggestIntro")}</p>
           <FormField label={t("rankMarket")}>
             <select value={market} disabled={working} onChange={(e) => invalidate(() => setMarket(e.target.value))}>
-              {["us", "vn", "gb", "jp", "kr", "de", "fr"].map((code) => <option key={code} value={code}>{region.of(code.toUpperCase())}</option>)}
+              {(markets.length ? markets : [{ country }]).map(({ country: code }) => <option key={code} value={code}>{region.of(code.toUpperCase())}</option>)}
             </select>
           </FormField>
           <FormField label={t("suggestCount")}>

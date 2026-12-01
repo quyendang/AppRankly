@@ -697,6 +697,51 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+  /apps/{appId}/keyword-rankings:
+    parameters:
+      - $ref: '#/components/parameters/AppId'
+    get:
+      operationId: getKeywordRankings
+      summary: Read tracked keywords in the configured markets
+      responses:
+        '200':
+          description: Latest rank per configured market, in settings order, and the active check if any
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [markets, keywords, activeJob]
+                properties:
+                  markets: { type: array, items: { $ref: '#/components/schemas/KeywordMarket' } }
+                  keywords: { type: array, items: { $ref: '#/components/schemas/KeywordRankRow' } }
+                  activeJob:
+                    oneOf:
+                      - $ref: '#/components/schemas/KeywordRankCheck'
+                      - { type: object, nullable: true, enum: [null] }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /apps/{appId}/keyword-rankings/checks:
+    parameters:
+      - $ref: '#/components/parameters/AppId'
+    post:
+      operationId: startKeywordRankCheck
+      summary: Start or resume one check for the same group of up to 20 keywords in every configured market
+      responses:
+        '202': { $ref: '#/components/responses/KeywordRankCheck' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /apps/{appId}/keyword-rankings/checks/{jobId}:
+    parameters:
+      - $ref: '#/components/parameters/AppId'
+      - { name: jobId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getKeywordRankCheck
+      summary: Read progress for a check scoped to the owned app
+      responses:
+        '200': { $ref: '#/components/responses/KeywordRankCheck' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
   /apps/{appId}/rank-checks:
     parameters:
       - $ref: '#/components/parameters/AppId'
@@ -709,7 +754,7 @@ paths:
             schema:
               type: object
               properties:
-                country: { type: string, default: us, enum: [us, vn, gb, jp, kr, de, fr] }
+                country: { type: string, default: us, pattern: '^[a-z]{2}$' }
       responses:
         '202': { $ref: '#/components/responses/RankCheck' }
         '400': { $ref: '#/components/responses/Error' }
@@ -859,7 +904,7 @@ paths:
               required: [kind, appId]
               properties:
                 kind: { type: string, enum: [reviewReply, keywords, audit, variants, reviews, ask] }
-                country: { type: string, enum: [us, vn, gb, jp, kr, de, fr] }
+                country: { type: string, pattern: '^[a-z]{2}$' }
                 count: { type: integer, minimum: 5, maximum: 25 }
                 locale: { type: string, enum: [vi, en] }
                 appId: { type: string }
@@ -982,6 +1027,7 @@ paths:
                 digestHour: { type: integer, minimum: 0, maximum: 23 }
                 digestLocale: { type: string, enum: [vi, en] }
                 anomalyThreshold: { type: integer, minimum: 10, maximum: 90 }
+                rankCountries: { $ref: '#/components/schemas/RankCountries' }
       responses:
         '200':
           description: Update owner settings
@@ -1317,7 +1363,7 @@ components:
     KeywordCountry:
       name: country
       in: query
-      schema: { type: string, default: us, enum: [us, vn, gb, jp, kr, de, fr] }
+      schema: { type: string, default: us, pattern: '^[a-z]{2}$' }
     KeywordId:
       name: keywordId
       in: path
@@ -1339,6 +1385,15 @@ components:
         anomalyThreshold: { type: integer, minimum: 10, maximum: 90 }
         timezone: { type: string }
         googlePackages: { type: array, items: { type: string } }
+        rankCountries: { $ref: '#/components/schemas/RankCountries' }
+        rankMarkets: { type: array, items: { $ref: '#/components/schemas/KeywordMarket' } }
+    RankCountries:
+      type: array
+      minItems: 1
+      maxItems: 20
+      uniqueItems: true
+      description: Ordered market codes from rankMarkets, shared by all apps on the server.
+      items: { type: string, pattern: '^[a-z]{2}$' }
     OwnerIntegrations:
       type: object
       properties:
@@ -1530,8 +1585,37 @@ components:
       type: object
       required: [country, language]
       properties:
-        country: { type: string, enum: [us, vn, gb, jp, kr, de, fr] }
+        country: { type: string, pattern: '^[a-z]{2}$' }
         language: { type: string }
+    KeywordRankRow:
+      type: object
+      required: [id, term, ranks, checkedAt]
+      properties:
+        id: { type: integer }
+        term: { type: string }
+        ranks: { type: object, additionalProperties: { $ref: '#/components/schemas/KeywordRank' } }
+        checkedAt: { type: string, format: date-time, nullable: true, description: Latest successful result across displayed markets. }
+    KeywordRank:
+      type: object
+      required: [rank, topN, checkedAt, attemptedAt, status]
+      properties:
+        rank: { type: integer, nullable: true }
+        topN: { type: integer, nullable: true }
+        checkedAt: { type: string, format: date-time, nullable: true }
+        attemptedAt: { type: string, format: date-time, nullable: true }
+        status: { type: string, enum: [ranked, outside, no_results, source_failed, unchecked] }
+    KeywordRankCheck:
+      type: object
+      required: [id, countries, state, total, processed, checked, failed, error]
+      properties:
+        id: { type: string, format: uuid }
+        countries: { $ref: '#/components/schemas/RankCountries' }
+        state: { type: string, enum: [running, completed, failed] }
+        total: { type: integer, minimum: 0 }
+        processed: { type: integer, minimum: 0 }
+        checked: { type: integer, minimum: 0 }
+        failed: { type: integer, minimum: 0 }
+        error: { type: string, nullable: true }
     TrackedKeyword:
       type: object
       required: [id, term, source, rank, topN, checkedAt, attemptedAt, status]
@@ -1564,6 +1648,11 @@ components:
         clicks: { type: integer, minimum: 0 }
         createdAt: { type: string, nullable: true }
   responses:
+    KeywordRankCheck:
+      description: Progress counts keyword–market pairs. A completed check can include source failures.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/KeywordRankCheck' }
     ASOMutation:
       description: Change saved
       content:

@@ -10,6 +10,7 @@ final class OwnerSession {
     private(set) var isWorking = false
     private(set) var server = ""
     private(set) var message: String?
+    private(set) var rankSettingsGeneration = 0
     private(set) var reviewGeneration = 0
     private(set) var catalogGeneration = 0
     private(set) var visibilityGeneration = 0
@@ -134,6 +135,7 @@ final class OwnerSession {
         reviewDrafts[draftKey(for: reviews)] = draft
     }
 
+    func rankSettingsChanged() { rankSettingsGeneration += 1 }
     func reviewsChanged() { reviewGeneration += 1 }
     func catalogChanged() { catalogGeneration += 1 }
 

@@ -394,7 +394,17 @@
     "Ẩn ứng dụng": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Hide app"}}, "vi": {"stringUnit": {"state": "translated", "value": "Ẩn ứng dụng"}}}},
     "Ẩn ứng dụng để loại khỏi thống kê và danh sách trên iPhone.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Hide an app to remove it from iPhone reports and lists."}}, "vi": {"stringUnit": {"state": "translated", "value": "Ẩn ứng dụng để loại khỏi thống kê và danh sách trên iPhone."}}}},
     "Ứng dụng": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Apps"}}, "vi": {"stringUnit": {"state": "translated", "value": "Ứng dụng"}}}},
-    "Ứng dụng này không còn trong danh mục.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This app is no longer in the catalog."}}, "vi": {"stringUnit": {"state": "translated", "value": "Ứng dụng này không còn trong danh mục."}}}}
+    "Ứng dụng này không còn trong danh mục.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This app is no longer in the catalog."}}, "vi": {"stringUnit": {"state": "translated", "value": "Ứng dụng này không còn trong danh mục."}}}},
+    "Thị trường xếp hạng": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Ranking markets"}}}},
+    "Đã chọn %lld/%lld thị trường.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%lld/%lld markets selected."}}}},
+    "Áp dụng cho mọi ứng dụng trên máy chủ.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Applies to all apps on this server."}}}},
+    "Tìm theo tên hoặc mã quốc gia": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Search by country name or code"}}}},
+    "Không tìm thấy thị trường phù hợp.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No matching markets."}}}},
+    "Đã xử lý %lld/%lld cặp từ khóa và thị trường": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%lld of %lld keyword–market pairs processed"}}}},
+    "Hoàn tất. %lld cặp có kết quả, %lld cặp gặp lỗi.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Finished. %lld pairs returned results and %lld failed."}}}},
+    "Lượt kiểm tra bị gián đoạn. %lld cặp đã có kết quả.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Check interrupted. %lld pairs returned results."}}}},
+    "Mỗi lượt kiểm tra tối đa 20 từ khóa ở mọi thị trường đã chọn trong Cài đặt.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Each check covers up to 20 keywords in every market selected in Settings."}}}},
+    "Mở lịch sử thứ hạng": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Open rank history"}}}}
   },
   "version": "1.0"
 }

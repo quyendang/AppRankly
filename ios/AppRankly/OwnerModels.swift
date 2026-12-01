@@ -3,6 +3,8 @@ import Foundation
 struct ServerSettings: Decodable, Equatable {
     let timezone: String
     let googlePackages: [String]
+    let rankCountries: [String]?
+    let rankMarkets: [KeywordMarket]?
     let refreshIntervalHours: Int
     let notificationsEnabled: Bool
     let digest: String
@@ -24,6 +26,8 @@ struct ServerPreferences: Encodable, Equatable {
     var digestLocale: String
     var anomalyThreshold: Int
 }
+
+struct RankMarketPreferences: Encodable { let rankCountries: [String] }
 
 struct ManualGooglePackage: Encodable { let packageName: String }
 

@@ -3,7 +3,7 @@ const { getSettings } = require("./config");
 const { listApps, appStats } = require("./portfolio");
 const { broadcastAlert } = require("./notifier");
 const { redact } = require("./runtime");
-const { checkRanks } = require("./aso/rankTracker");
+const rankChecks = require("./aso/rankChecks");
 
 const DAY = 86400000;
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -262,10 +262,12 @@ async function refreshRanks(apps, today) {
   if (getState("ranks:lastRun") === today) return;
   setState("ranks:lastRun", today);
   for (const app of apps) {
-    const store = app.platform === "google" ? "play" : "apple";
-    const countries = db.prepare("SELECT DISTINCT country FROM aso_rank_history WHERE package_name=? AND platform=?").all(app.packageName, store).map((r) => r.country);
-    for (const country of countries.length ? countries : ["us"])
-      await checkRanks(app, country).catch((e) => console.warn("[Insights] rank check failed:", e.message));
+    try {
+      const result = await rankChecks.start(app).done;
+      if (result.error) console.warn("[Insights] rank check failed:", result.error);
+    } catch (error) {
+      console.warn("[Insights] rank check failed:", error.message);
+    }
   }
 }
 // Called after every scheduler tick; each step is independent and idempotent.
